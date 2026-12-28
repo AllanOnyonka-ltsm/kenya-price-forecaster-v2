@@ -20,8 +20,8 @@ Request and response schemas for the endpoints in `price_api/app.py`. Field name
 
 | Field | Type | Required | Example | Notes |
 |-------|------|----------|---------|-------|
-| `from_number` | string | ✅ | `"+254712345678"` | WhatsApp number (any format) |
-| `body` | string | ✅ | `"price of mahindi"` | User message (English or Swahili) |
+| `from_number` | string | Yes | `"+254712345678"` | WhatsApp number (any format) |
+| `body` | string | Yes | `"price of mahindi"` | User message (English or Swahili) |
 
 ### Response (Success — 200 OK)
 
@@ -137,12 +137,12 @@ If intent → Pass to C++ engine
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `date` | string (YYYY-MM-DD) | ✅ | Forecast date |
-| `admin1` | string | ✅ | Region/county (e.g., "Nairobi") |
-| `market` | string | ✅ | Market name (see [Supported Markets](#supported-markets)); exact or partial, case-insensitive |
-| `commodity` | string | ✅ | `tomato`, `tomatoes`, `onion`, `onions`, `potato`, `potatoes`, `kale`, `cabbage`, `banana`, `bananas` (case-insensitive) |
-| `pricetype` | string | ✅ | `"retail"` or `"wholesale"` |
-| `previous_month_price` | float | ✅ | Last known price in the series' WFP unit (see `unit` in the response). Must be a positive number |
+| `date` | string (YYYY-MM-DD) | Yes | Forecast date |
+| `admin1` | string | Yes | Region/county (e.g., "Nairobi") |
+| `market` | string | Yes | Market name (see [Supported Markets](#supported-markets)); exact or partial, case-insensitive |
+| `commodity` | string | Yes | `tomato`, `tomatoes`, `onion`, `onions`, `potato`, `potatoes`, `kale`, `cabbage`, `banana`, `bananas` (case-insensitive) |
+| `pricetype` | string | Yes | `"retail"` or `"wholesale"` |
+| `previous_month_price` | float | Yes | Last known price in the series' WFP unit (see `unit` in the response). Must be a positive number |
 | `price_3_months_ago` | float | ❌ | Accepted. Only used if the champion is a Random Forest. Otherwise ignored |
 | `price_6_months_ago` | float | ❌ | As above |
 | `price_ma_3` | float | ❌ | As above |
