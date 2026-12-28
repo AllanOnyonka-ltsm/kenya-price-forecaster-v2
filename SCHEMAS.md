@@ -142,7 +142,7 @@ If intent → Pass to C++ engine
 | `market` | string | ✅ | Market name (see [Supported Markets](#supported-markets)); exact or partial, case-insensitive |
 | `commodity` | string | ✅ | `tomato`, `tomatoes`, `onion`, `onions`, `potato`, `potatoes`, `kale`, `cabbage`, `banana`, `bananas` (case-insensitive) |
 | `pricetype` | string | ✅ | `"retail"` or `"wholesale"` |
-| `previous_month_price` | float | ✅ | Last known price (KES/kg). Must be a positive number |
+| `previous_month_price` | float | ✅ | Last known price in the series' WFP unit (see `unit` in the response). Must be a positive number |
 | `price_3_months_ago` | float | ❌ | Accepted. Only used if the champion is a Random Forest. Otherwise ignored |
 | `price_6_months_ago` | float | ❌ | As above |
 | `price_ma_3` | float | ❌ | As above |
@@ -175,11 +175,11 @@ The values below are computed from `champion.json` for Tomatoes at `previous_mon
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `prediction_per_kg` | float | Forecast price (KES/kg). With the current champion, equals `previous_month_price` |
+| `prediction_per_kg` | float | Forecast price in `unit` (legacy field name; see `price_per_kg`) |
 | `confidence_pct` | int | 0–100. Computed from the relative width of the band, not a probability |
 | `lower_bound` | float | `prediction_per_kg × ratio_p10` for the crop in `champion.json` |
 | `upper_bound` | float | `prediction_per_kg × ratio_p90` for the crop. The bounds form an 80% range from the backtest |
-| `unreasonable` | bool | `true` when the prediction is above a fixed per-crop threshold in `app.py` (`CROP_THRESHOLDS`) |
+| `unreasonable` | bool | `true` when the prediction is outside half the lowest to twice the highest latest WFP price for the crop, price type and unit |
 | `error_margin` | string | `"+-X.XX"` KES: the larger distance from the prediction to either bound |
 | `model_used` | string | `naive_last` (current champion) or `random_forest` |
 | `fallback_reason` | string or null | Set only if a configured Random Forest failed and the naive forecast was used |
@@ -242,6 +242,7 @@ banana, bananas, cabbage, kale, onion, onions, potato, potatoes, tomato, tomatoe
 | `market` | string | Market name |
 | `admin1` | string | Region/county |
 | `pricetype` | string | `"retail"` or `"wholesale"` |
+| `model_used`, `unit` | string | Optional, from `/predict`. With `naive_last` the response is `monitor` with urgency `none`, because the forecast carries no direction. |
 | `predicted_price` | float | From `/predict` response (`prediction_per_kg`) |
 | `previous_price` | float | Last known price. Must be greater than 0 |
 | `lower_bound` | float | From `/predict` response |

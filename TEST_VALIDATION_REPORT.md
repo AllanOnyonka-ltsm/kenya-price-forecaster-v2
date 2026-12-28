@@ -18,18 +18,15 @@ Notes:
 - The pipeline suite uses synthetic data and makes no network calls (see [`pipeline/README.md`](pipeline/README.md)). Its one skipped test is a cross-check of the canonical commodity names against `price_api/app.py`. It runs only when the environment variable `PRICE_API_APP` points at `price_api/app.py`. With that variable set, all 32 tests pass.
 - Pipeline test runs use about 30 seconds on the machine used for this check.
 
-## 2. Manual HTTP scripts (not part of the suites above)
+## 2. In-process HTTP tests
 
-These scripts send requests to a running server at `http://localhost:8000`. They were **not run** for this document, so no results are recorded here.
-
-- `price_api/test_endpoints.py`: HTTP checks of the endpoints. Needs a running server.
-- `price_api/test_gemini_recommendations.py`: checks `/recommendations` and `/webhook`. Needs a running server, and a `GEMINI_API_KEY` for the Gemini-backed paths. Without the key, the code falls back (see [`IMPLEMENTATION_SUMMARY.md`](IMPLEMENTATION_SUMMARY.md)).
+`price_api/test_http_unit.py` runs with the unit suite and uses FastAPI's test client with the Gemini key blanked.
 
 ## 3. Not covered by the automated suites
 
-- Live HTTP behaviour of each endpoint, including status codes and response bodies.
+- A deployed server.
 - The real Gemini API responses (`/recommendations` message text and the `/webhook` LLM fallback).
-- Loading the real RandomForest file (`random_forest_price_model.pkl`) for `/explainability`. No unit test loads it.
+- Loading the real RandomForest file (`random_forest_price_model.pkl`) is not asserted by any test.
 - Model accuracy. Accuracy is a separate question, covered by the backtest in [`RETRAINING_RESEARCH.md`](RETRAINING_RESEARCH.md), not by these tests.
 
 ## 4. Withdrawn: earlier report (2025-12-05)
@@ -39,7 +36,7 @@ The earlier report claimed 12 of 12 checks passing, with sample responses and "f
 - It was written for the first version of the endpoints. Several of those endpoints have since changed (for example `/micro-market` no longer estimates prices, and `/explainability` now reports the RandomForest's importances).
 - Its `/impact-stats` sample contained hard-coded values (prediction and user counts, average accuracy, satisfaction, cost savings). Those values were never measured and have been removed from the API. They are not reproduced here.
 - Its "0 security vulnerabilities" and "deterministic behaviour" claims were not re-checked for the current code.
-- Its test runner, `test_endpoints.py`, is a manual script (section 2), not an automated suite.
+- Its test runner was a manual script, not an automated suite; it has since been removed.
 
 ## 5. Related documents
 

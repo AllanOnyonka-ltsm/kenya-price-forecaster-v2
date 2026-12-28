@@ -1,29 +1,31 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Dict, Optional, Any
 from datetime import datetime
 import joblib
 import math
 import numpy as np
-import pandas as pd
-import uuid
 import os
+import logging
+import sqlite3
 from dotenv import load_dotenv
 from enhanced_endpoints import (
-    get_recommendations as _enhanced_recommendations,
-    RecommendationRequest as EnhancedRecommendationRequest,
-    RecommendationResponse as EnhancedRecommendationResponse,
+    get_recommendations as _build_recommendations,
+    RecommendationRequest,
+    RecommendationResponse,
 )
+import gemini_client
 from intent_router import parse_intent, build_response
 from feature_importance import group_feature_importances, impact_label
 from geo import apply_coord_overrides, markets_within_radius
-from latest_prices import load_latest_prices
+from latest_prices import load_latest_prices, plausibility, price_per_kg
 import feedback_store
 from predictor import load_champion, Predictor, confidence_from_band
 import threading
 
 API_VERSION = "2.0.0"
+logger = logging.getLogger(__name__)
 
 # =========================
 # LOAD ARTIFACTS (lazy; a missing or corrupt file never crashes the import)
@@ -31,7 +33,6 @@ API_VERSION = "2.0.0"
 MODEL_PATH      = "artifacts/random_forest_price_model.pkl"
 ENCODER_PATH    = "artifacts/label_encoders.pkl"
 FEATURES_PATH   = "artifacts/feature_columns.pkl"
-PREPROCESS_PATH = "artifacts/preprocessing_info.pkl"
 CHAMPION_PATH   = "artifacts/champion.json"
 
 class _LazyArtifact:
@@ -58,7 +59,6 @@ def _load_encoders() -> dict:
     return {
         "label_encoders":  joblib.load(ENCODER_PATH),
         "feature_columns": joblib.load(FEATURES_PATH),
-        "preprocess_info": joblib.load(PREPROCESS_PATH),
     }
 
 def _load_rf() -> dict:
@@ -102,8 +102,7 @@ def _load_rf_predictor():
     def _predict(features: dict) -> float:
         req = PredictRequest(**features)
         X, _ = build_feature_vector(req)
-        mean, _, _, _ = rf_confidence(rf_model, X)
-        return float(mean)
+        return rf_forecast(rf_model, X)
 
     return _predict
 
@@ -112,17 +111,6 @@ PREDICTOR = Predictor(CHAMPION, model_loader=_load_rf_predictor)
 # =========================
 # BUSINESS RULES (LOCKED)
 # =========================
-CROP_THRESHOLDS = {
-    "cabbage":  126,
-    "kale":      50,
-    "onion":     13,
-    "onions":    13,
-    "potatoes":  50,
-    "tomatoes":  64,
-    "bananas":   50,
-}
-
-ALLOWED_COMMODITIES = set(CROP_THRESHOLDS.keys())
 DEFAULT_MICRO_MARKET_RADIUS_KM = 50.0
 
 # =========================
@@ -199,6 +187,8 @@ COMMODITY_META: dict[str, tuple[str, str, str]] = {
     "banana":   ("Bananas",          "Unit",   "cereals and tubers"),
 }
 
+ALLOWED_COMMODITIES = set(COMMODITY_META)
+
 # =========================
 # API SCHEMAS
 # =========================
@@ -238,22 +228,13 @@ class PredictResponse(BaseModel):
     fallback_reason:      Optional[str] = None   # None, or why the champion model was not used
     # Added (optional, additive): which error band was used, e.g. "Tomatoes/Wholesale", "Tomatoes", "_ALL"
     band_source:          Optional[str] = None
-
-class RecommendationRequest(BaseModel):
-    commodity:       str
-    market:          str
-    admin1:          str
-    predicted_price: float
-    previous_price:  float
-    pricetype:       str
-
-class RecommendationResponse(BaseModel):
-    commodity:       str
-    market:          str
-    recommendations: List[str]
-    action_type:     str
-    confidence:      str
-    rationale:       str
+    # Added (optional, additive). prediction_per_kg keeps its legacy name but is in `unit`, the WFP
+    # unit of the series (e.g. "64 KG" for wholesale tomatoes). price_per_kg is the per-kg value
+    # when the unit has a fixed weight, else None. plausible_* is the range used for `unreasonable`.
+    price_per_kg:         Optional[float] = None
+    plausible_min:        Optional[float] = None
+    plausible_max:        Optional[float] = None
+    resolved_market:      Optional[str] = None
 
 class MicroMarketRequest(BaseModel):
     commodity: str
@@ -275,8 +256,20 @@ class MicroMarketResponse(BaseModel):
     # Added (optional, additive): month the nearby WFP prices run through (null when price data is off).
     price_data_through: Optional[str] = None
 
+class PredictionData(BaseModel):
+    commodity:            str
+    market:               str
+    date:                 str
+    prediction_per_kg:    float
+    unit:                 Optional[str] = None
+    previous_month_price: Optional[float] = None
+    confidence_pct:       Optional[float] = None
+    lower_bound:          Optional[float] = None
+    upper_bound:          Optional[float] = None
+    note:                 Optional[str] = None
+
 class FormatRequest(BaseModel):
-    prediction_data: Dict
+    prediction_data: PredictionData
     format_type:     str
     language:        Optional[str] = "english"
 
@@ -318,7 +311,7 @@ class FeedbackRequest(BaseModel):
     actual_price:     Optional[float] = None
     accuracy_rating:  Optional[int] = None
     usefulness_rating: Optional[int] = None
-    comments:         Optional[str] = None
+    comments:         Optional[str] = Field(default=None, max_length=2000)
     timestamp:        Optional[str] = None
 
 class FeedbackResponse(BaseModel):
@@ -329,7 +322,7 @@ class FeedbackResponse(BaseModel):
 
 class WebhookBody(BaseModel):
     from_number: str
-    body:        str
+    body:        str = Field(max_length=1000)
 
 class ImpactStatsResponse(BaseModel):
     # None = no supporting data (never a made-up number).
@@ -356,9 +349,9 @@ app = FastAPI(title="CropEx Price Prediction API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "*").split(",") if o.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -366,16 +359,20 @@ app.add_middleware(
 # HELPER: RESOLVE MARKET
 # =========================
 def _resolve_market(name: str) -> str:
-    """Exact match first, then partial. Raises 400 if unknown."""
+    """Exact match first, then a unique partial match. Raises 400 if unknown or ambiguous."""
     s = name.strip()
+    if not s:
+        raise HTTPException(status_code=400, detail="Market name must not be empty.")
     if s in MARKET_COORDS:
         return s
     matches = [k for k in MARKET_COORDS if s.lower() in k.lower()]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        nairobi = [m for m in matches if "Nairobi" in m]
-        return nairobi[0] if nairobi else matches[0]
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ambiguous market '{name}'. Candidates: {sorted(matches)}"
+        )
     raise HTTPException(
         status_code=400,
         detail=f"Unknown market '{name}'. Valid markets: {sorted(MARKET_COORDS.keys())}"
@@ -496,14 +493,10 @@ def adjusted_confidence(base_conf: float, estimated_fields: list) -> tuple[float
     return adj, note
 
 # =========================
-# HELPER: RF CONFIDENCE
+# HELPER: RF FORECAST
 # =========================
-def rf_confidence(model, X):
-    tree_preds = np.array([tree.predict(X)[0] for tree in model.estimators_])
-    mean = tree_preds.mean()
-    low  = np.percentile(tree_preds, 5)
-    high = np.percentile(tree_preds, 95)
-    return mean, low, high, 0.90
+def rf_forecast(model, X) -> float:
+    return float(np.mean([tree.predict(X)[0] for tree in model.estimators_]))
 
 # =========================
 # ROOT
@@ -620,27 +613,38 @@ def _forecast(req, canonical: str) -> dict:
         "band_source":     out["band_source"],
     }
 
+def unit_and_plausibility(market: str, canonical: str, pricetype: str, pred: float):
+    """(unit, plausibility dict) for one forecast, from artifacts/latest_prices.json."""
+    unit, ref = None, None
+    if LATEST_PRICES is not None:
+        unit = LATEST_PRICES.series_unit(market, canonical, pricetype)
+        if unit:
+            ref = LATEST_PRICES.reference_range(canonical, pricetype, unit)
+    return unit, plausibility(pred, ref, unit)
+
 @app.post("/predict", response_model=PredictResponse)
 def predict(req: PredictRequest):
     norm = req.commodity.strip().lower()
     _check_inputs(req)
-    fc = _forecast(req, COMMODITY_META[norm][0])
+    canonical = COMMODITY_META[norm][0]
+    fc = _forecast(req, canonical)
 
     pred         = fc["predicted"]
     lo, hi       = fc["lower"], fc["upper"]
-    threshold    = CROP_THRESHOLDS.get(norm, pred * 1.5)
-    unreasonable = pred > threshold
-    note = fc["conf_note"] or (
-        "Prediction within normal range." if not unreasonable
-        else f"Unreasonable: exceeds threshold of {threshold}/kg."
-    )
+    market_key   = _resolve_market(req.market)
+    unit, check  = unit_and_plausibility(market_key, canonical, req.pricetype, pred)
+    unreasonable = check["unreasonable"]
+    note = check["note"] if unreasonable else (fc["conf_note"] or check["note"])
 
     return {
         "commodity":            req.commodity,
         "market":               req.market,
         "date":                 req.date,
         "prediction_per_kg":    round(pred, 2),
-        "unit":                 "kg",
+        "unit":                 unit or "unknown (same unit as previous_month_price)",
+        "price_per_kg":         price_per_kg(pred, unit) if unit else None,
+        "plausible_min":        check["plausible_min"],
+        "plausible_max":        check["plausible_max"],
         "market_type":          req.pricetype,
         "previous_month_price": req.previous_month_price,
         "confidence_pct":       fc["confidence"],
@@ -652,17 +656,16 @@ def predict(req: PredictRequest):
         "model_used":           fc["model_used"],
         "fallback_reason":      fc["fallback_reason"],
         "band_source":          fc["band_source"],
+        "resolved_market":      market_key,
     }
 
 # =========================
 # RECOMMENDATIONS
 # =========================
-# =========================
-# RECOMMENDATIONS
-# =========================
-@app.post("/recommendations", response_model=EnhancedRecommendationResponse)
-async def get_recommendations_endpoint(req: EnhancedRecommendationRequest):
-    return await _enhanced_recommendations(req, ALLOWED_COMMODITIES)
+@app.post("/recommendations", response_model=RecommendationResponse)
+async def get_recommendations_endpoint(req: RecommendationRequest):
+    return await _build_recommendations(req, ALLOWED_COMMODITIES)
+
 # =========================
 # MICRO-MARKET
 # =========================
@@ -742,46 +745,48 @@ def format_for_users(req: FormatRequest):
         raise HTTPException(status_code=400,
             detail="Invalid format_type. Allowed: 'sms', 'whatsapp', 'bulletin'")
 
-    commodity  = req.prediction_data.get("commodity", "N/A")
-    market     = req.prediction_data.get("market", "N/A")
-    prediction = req.prediction_data.get("prediction_per_kg", 0)
-    date       = req.prediction_data.get("date", "N/A")
-    prev_price = req.prediction_data.get("previous_month_price", 0)
-    conf       = req.prediction_data.get("confidence_pct", 90)
-    note       = req.prediction_data.get("note", "")
+    data = req.prediction_data
+    per  = f" per {data.unit}" if data.unit else ""
+    prediction = f"KES {data.prediction_per_kg}{per}"
+    previous   = None if data.previous_month_price is None else f"KES {data.previous_month_price}{per}"
+    confidence = None if data.confidence_pct is None else f"{data.confidence_pct}%"
 
     if fmt == "sms":
-        msg  = f"{commodity} @ {market}: KES {prediction}/kg on {date}. Prev: KES {prev_price}/kg"
+        msg = f"{data.commodity} @ {data.market}: {prediction} on {data.date}."
+        if previous:
+            msg += f" Prev: {previous}"
         cost = 0.50
     elif fmt == "whatsapp":
-        msg = (
-            f"*Market Price Forecast*\n\n"
-            f"Commodity: {commodity}\n"
-            f"Market: {market}\n"
-            f"Date: {date}\n\n"
-            f"Predicted Price: *KES {prediction}/kg*\n"
-            f"Previous Price: KES {prev_price}/kg\n"
-            f"Confidence: {conf}%\n\n"
-            f"{note}\n\n"
-            f"_Powered by CropEx_"
-        )
+        lines = ["*Market Price Forecast*", "",
+                 f"Commodity: {data.commodity}", f"Market: {data.market}", f"Date: {data.date}", "",
+                 f"Predicted Price: *{prediction}*"]
+        if previous:
+            lines.append(f"Previous Price: {previous}")
+        if confidence:
+            lines.append(f"Confidence: {confidence}")
+        if data.note:
+            lines += ["", data.note]
+        lines += ["", "_Powered by CropEx_"]
+        msg = "\n".join(lines)
         cost = 0.0
     else:
-        msg = (
-            f"\nMARKET PRICE BULLETIN\n{'=' * 50}\n\n"
-            f"Commodity:          {commodity.upper()}\n"
-            f"Market Location:    {market}\n"
-            f"Forecast Date:      {date}\n\n"
-            f"PRICE FORECAST\n{'=' * 50}\n"
-            f"Predicted Price:    KES {prediction} per kg\n"
-            f"Previous Price:     KES {prev_price} per kg\n"
-            f"Price Range:        KES {req.prediction_data.get('lower_bound', 0)} - "
-            f"{req.prediction_data.get('upper_bound', 0)} per kg\n"
-            f"Confidence Level:   {conf}%\n\n"
-            f"NOTES\n{'=' * 50}\n{note}\n\n"
-            f"This forecast is provided as guidance only.\n"
-            f"Report generated by CropEx Market Forecaster.\n"
-        )
+        lines = ["", "MARKET PRICE BULLETIN", "",
+                 f"Commodity:          {data.commodity.upper()}",
+                 f"Market Location:    {data.market}",
+                 f"Forecast Date:      {data.date}", "",
+                 "PRICE FORECAST",
+                 f"Predicted Price:    {prediction}"]
+        if previous:
+            lines.append(f"Previous Price:     {previous}")
+        if data.lower_bound is not None and data.upper_bound is not None:
+            lines.append(f"Price Range:        KES {data.lower_bound} - {data.upper_bound}{per}")
+        if confidence:
+            lines.append(f"Confidence Level:   {confidence}")
+        if data.note:
+            lines += ["", "NOTES", data.note]
+        lines += ["", "This forecast is provided as guidance only.",
+                  "Report generated by CropEx Market Forecaster.", ""]
+        msg = "\n".join(lines)
         cost = None
 
     return {
@@ -807,10 +812,12 @@ def get_explainability(req: ExplainabilityRequest):
     conf_adj  = fc["confidence"]
     estimated = fc["estimated"]
     naive     = fc["model_used"] == "naive_last"
+    unit, _   = unit_and_plausibility(_resolve_market(req.market), COMMODITY_META[norm][0], req.pricetype, pred)
+    per       = f" per {unit}" if unit else ""
 
     descriptions = {
         "3-Month Price Average": "Rolling 3-month average drives ~91% of model signal",
-        "Previous Month Price":  f"Last recorded price of {req.previous_month_price} KES/kg",
+        "Previous Month Price":  f"Last recorded price of KES {req.previous_month_price}{per}",
         "Price Volatility":      "6-month std dev reflects market stability",
         "Seasonality":           "Month-of-year cyclical pattern (sin/cos encoded)",
         "Market Location":       f"{req.market} lat/lon and location features",
@@ -826,7 +833,7 @@ def get_explainability(req: ExplainabilityRequest):
         # The forecast is last month's price. The factor list describes the RF (global
         # importances) and is shown for reference only; it does not drive this number.
         explanation_summary = (
-            f"The forecast of KES {pred:.0f}/kg for {req.commodity} at {req.market} "
+            f"The forecast of KES {pred:.0f}{per} for {req.commodity} at {req.market} "
             "is last month's price (naive forecast, which beat the random forest in "
             "walk-forward backtesting). The factor importances describe the random forest "
             "and are for reference only."
@@ -834,7 +841,7 @@ def get_explainability(req: ExplainabilityRequest):
         dominant = "previous_month_price (naive forecast)"
     else:
         explanation_summary = (
-            f"The forecast of KES {pred:.0f}/kg for {req.commodity} at {req.market} "
+            f"The forecast of KES {pred:.0f}{per} for {req.commodity} at {req.market} "
             f"is primarily driven by the 3-month rolling price average (~91% of model signal). "
             + (
                 "price_ma_3 was estimated from previous_month_price — "
@@ -845,19 +852,22 @@ def get_explainability(req: ExplainabilityRequest):
         )
         dominant = "price_ma_3 (3-month moving average)"
 
+    confidence_factors = {
+        "confidence_pct":   conf_adj,
+        "dominant_feature": dominant,
+        "fields_estimated": [] if naive else estimated,
+    }
+    if not naive:
+        confidence_factors["data_quality"] = "degraded" if estimated else "good"
+        confidence_factors["prediction_reliability"] = "limited" if estimated else "good"
+
     return {
         "commodity":               req.commodity,
         "market":                  req.market,
         "predicted_price":         round(pred, 2),
         "top_influencing_factors": top_influencing_factors,
         "explanation_summary":     explanation_summary,
-        "confidence_factors": {
-            "confidence_pct":        conf_adj,
-            "dominant_feature":      dominant,
-            "fields_estimated":      estimated,
-            "data_quality":          "degraded" if estimated else "good",
-            "prediction_reliability": "limited" if estimated else "good",
-        },
+        "confidence_factors":      confidence_factors,
         "model_used":              fc["model_used"],
         "fallback_reason":         fc["fallback_reason"],
     }
@@ -889,6 +899,7 @@ def health():
     degraded = (
         champ_problem is not None
         or not writable
+        or LATEST_PRICES is None
         or (CHAMPION.get("model_type") == "random_forest" and not rf_loaded)
     )
     return {
@@ -901,6 +912,9 @@ def health():
         "rf_load_problem":         _RF.problem,
         "feedback_db_writable":    writable,
         "api_version":             API_VERSION,
+        "latest_prices_loaded":    LATEST_PRICES is not None,
+        "latest_prices_problem":   LATEST_PRICES_PROBLEM,
+        "gemini_last_error":       gemini_client.last_error,
         "champion_schema_version": CHAMPION.get("schema_version"),
     }
 
@@ -929,8 +943,8 @@ def collect_feedback(req: FeedbackRequest):
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except Exception:
-        # Don't pretend it was stored (e.g. read-only or missing disk).
+    except (sqlite3.Error, OSError):
+        logger.exception("feedback could not be saved")
         raise HTTPException(status_code=503, detail="Feedback could not be saved right now. Please retry later.")
     feedback_id = saved["feedback_id"]
 
@@ -948,7 +962,8 @@ def collect_feedback(req: FeedbackRequest):
 def get_impact_stats():
     try:
         s = feedback_store.compute_stats()
-    except Exception:
+    except (sqlite3.Error, OSError):
+        logger.exception("feedback statistics could not be read")
         raise HTTPException(status_code=503, detail="Feedback statistics are unavailable right now.")
     return {
         "total_predictions":     None,  # predictions are not logged

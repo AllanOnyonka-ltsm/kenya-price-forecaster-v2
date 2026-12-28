@@ -455,7 +455,7 @@ class ExitCodeTests(TempDirTest):
         out = self.p("same")
         r = self.run_cli("--csv", self.csv, "--previous-snapshot", self.csv,
                          "--previous-champion", os.path.join(self.first, "champion.json"), "--out", out)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 10, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(os.path.join(out, "champion.json")))
         self.assertTrue(os.path.exists(os.path.join(out, "report.md")))
 

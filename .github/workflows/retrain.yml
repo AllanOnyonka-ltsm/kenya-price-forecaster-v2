@@ -35,7 +35,7 @@ jobs:
         run: pip install -r pipeline/requirements.txt
 
       # Exit code is captured, not treated as a step failure, so the artifact upload and the
-      # PR logic below can branch on it. 0 = updated, 1 = nothing new, 2 = validation failed, 3 = error.
+      # PR logic below can branch on it. 0 = updated, 10 = nothing new, 2 = validation failed, 3 = error.
       - name: Retrain (download, validate, backtest)
         id: retrain
         env:
@@ -73,11 +73,29 @@ jobs:
           if [ -f out/champion.previous.json ]; then
             cp out/champion.previous.json price_api/artifacts/champion.previous.json
           fi
-          if [ -f out/latest_prices.json ]; then cp out/latest_prices.json price_api/artifacts/latest_prices.json; fi
+          if [ -f out/latest_prices.json ]; then
+            cp out/latest_prices.json price_api/artifacts/latest_prices.json
+          else
+            echo "::warning::latest_prices.json was not produced; the pull request keeps the old prices"
+          fi
           mkdir -p data
           cp out/wfp_snapshot.csv.gz data/wfp_snapshot.csv.gz
           # out/candidate/ (RF challenger model, when it wins) is NOT copied into the repo.
           # It stays in the workflow artifact for a human to review and promote by hand.
+
+      # A PR opened with GITHUB_TOKEN does not trigger tests.yml, so the suites run here.
+      - name: Test accepted outputs
+        if: steps.retrain.outputs.code == '0' && inputs.dry_run != true
+        env:
+          FEEDBACK_DB_PATH: ${{ runner.temp }}/feedback_retrain.db
+          PRICE_API_APP: ${{ github.workspace }}/price_api/app.py
+        run: |
+          set -euo pipefail
+          pip install -r price_api/requirements.txt -r pipeline/requirements.txt
+          python -I -m unittest discover -s pipeline -t pipeline
+          cd price_api
+          python -W ignore -m unittest discover -s . -t . -p "test_*_unit.py"
+          python -c "from predictor import load_champion; c = load_champion('artifacts/champion.json'); assert c['source'] == 'file', c['load_problem']"
 
       - name: Open pull request (exit 0 only, never pushes to main)
         if: steps.retrain.outputs.code == '0' && inputs.dry_run != true
@@ -107,7 +125,7 @@ jobs:
           fi
 
       - name: Fail visibly on validation failure or unexpected error
-        if: steps.retrain.outputs.code == '2' || steps.retrain.outputs.code == '3'
+        if: steps.retrain.outputs.code != '0' && steps.retrain.outputs.code != '10'
         run: |
-          echo "::error::retrain exited with code ${{ steps.retrain.outputs.code }} (2 = validation failed, 3 = error). champion.json was not touched. See the retrain-out artifact report.md."
+          echo "::error::retrain exited with code ${{ steps.retrain.outputs.code }} (2 = validation failed, 3 = error, other = crash). champion.json was not touched. See the retrain-out artifact report.md."
           exit 1

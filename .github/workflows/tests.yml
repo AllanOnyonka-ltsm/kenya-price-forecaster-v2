@@ -33,8 +33,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r price_api/requirements.txt -r pipeline/requirements.txt
 
-      # Runs every price_api/test_*_unit.py module. test_endpoints.py and
-      # test_gemini_recommendations.py are excluded: they need a live server or an API key.
       - name: price_api unit tests
         working-directory: price_api
         env:

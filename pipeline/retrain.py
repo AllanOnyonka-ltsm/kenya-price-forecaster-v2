@@ -43,7 +43,7 @@ from features import (RATIO_COLUMNS, build_features, fit_encoders, monthly_panel
 from validate import validate_snapshot  # noqa: E402
 from latest_prices import LATEST_PRICES_FILE, build_latest_prices, write_latest_prices  # noqa: E402
 
-EXIT_UPDATED, EXIT_UNCHANGED, EXIT_VALIDATION, EXIT_ERROR = 0, 1, 2, 3
+EXIT_UPDATED, EXIT_UNCHANGED, EXIT_VALIDATION, EXIT_ERROR = 0, 10, 2, 3
 
 CKAN_PACKAGE_URL = "https://data.humdata.org/api/3/action/package_show?id=wfp-food-prices-for-kenya"
 RESOURCE_NAME = "Kenya - Food Prices"
@@ -398,6 +398,13 @@ def render_report(st: dict) -> str:
         add("## Error")
         add("```")
         add(st["error"].rstrip())
+        add("```")
+        add("")
+    if st.get("latest_prices_error"):
+        add("## Side output errors")
+        add("latest_prices.json was not built, so the API keeps its previous prices.")
+        add("```")
+        add(st["latest_prices_error"].rstrip())
         add("```")
         add("")
     add("## Rollback")

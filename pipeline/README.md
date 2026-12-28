@@ -30,7 +30,7 @@ silently mismatch it.
 | code | meaning | repo / champion.json |
 |---|---|---|
 | 0 | updated: champion.json written | copied into `price_api/artifacts/` by the workflow, PR opened |
-| 1 | nothing new: data_through is not newer than the previous champion | nothing written |
+| 10 | nothing new: data_through is not newer than the previous champion | nothing written |
 | 2 | validation failed | untouched; report explains why |
 | 3 | unexpected error | untouched; report still written with traceback |
 

@@ -21,8 +21,8 @@ class RuleBasedParseTests(unittest.TestCase):
         self.assertParsed("hello", Intent.GREETING)
         self.assertParsed("Habari yako", Intent.GREETING)
 
-    def test_greeting_takes_precedence_over_trade(self):
-        self.assertParsed("hello sell 5 bags maize", Intent.GREETING)
+    def test_trade_takes_precedence_over_greeting(self):
+        self.assertParsed("hello sell 5 bags maize", Intent.SELL_ORDER, "MAIZE", 5.0, "bags")
 
     def test_sell_order_in_english(self):
         self.assertParsed("sell 50 bags of maize", Intent.SELL_ORDER, "MAIZE", 50.0, "bags")

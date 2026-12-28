@@ -9,7 +9,7 @@ The demo is a static snapshot: 35 forecasts for November 2026 from 342 price ser
 
 - The served model is `naive_last`: next month's price equals the latest observed price. In a walk-forward test over 1,508 predictions, none of six machine-learning variants (Random Forest and gradient boosting) beat it ([RETRAINING_RESEARCH.md](RETRAINING_RESEARCH.md)), so the legacy Random Forest is not used for forecasts. Latest backtest of the served model: 2,021 forecasts over 60 months, median absolute error 9.7%, mean 15.6% (`price_api/artifacts/champion.json`).
 - Forecast ranges are the 10th to 90th percentile of past forecast errors for each crop and price type.
-- Crops: tomatoes, onions, potatoes, kale, cabbage, bananas. Prices are in the unit WFP records (for example a 64 kg crate of wholesale tomatoes); On the `integrate/ui-swarm` branch, `/predict` also reports that unit and a per-kg value where the unit has a fixed weight.
+- Crops: tomatoes, onions, potatoes, kale, cabbage, bananas. Prices are in the unit WFP records (for example a 64 kg crate of wholesale tomatoes); `/predict` reports that unit and a per-kg value where the unit has a fixed weight.
 - Data: WFP VAM food prices for Kenya (HDX), monthly, through October 2026.
 - Not built yet: the Twilio/WhatsApp adapter, user sessions, live data feeds, production hardening.
 

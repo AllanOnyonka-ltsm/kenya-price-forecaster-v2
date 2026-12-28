@@ -4,6 +4,7 @@
 
 import re
 import json
+import logging
 from enum import Enum
 from dataclasses import dataclass
 from typing import Optional
@@ -47,6 +48,12 @@ GREETINGS = {
 
 PRICE_KEYWORDS = {"price", "bei", "cost", "thamani", "ngapi", "how much", "market", "rate"}
 
+TRADE_UNITS = {"bags", "kg", "tonnes", "crates"}
+UNIT_ALIASES = {
+    "bag": "bags", "sack": "bags", "sacks": "bags", "gunia": "bags", "magunia": "bags",
+    "kgs": "kg", "tonne": "tonnes", "crate": "crates",
+}
+
 MENU_TEXT = (
     "*CropEx* — Your Smart Market / Soko Lako\n"
     "━━━━━━━━━━━━━━\n"
@@ -78,52 +85,47 @@ class ParsedIntent:
 # ─── Rule-based parser ───────────────────────────────────────────────────────
 
 def _find_crop(text: str) -> Optional[str]:
-    for word in text.lower().split():
+    for word in re.findall(r"[a-z]+", text.lower()):
         if word in CROP_MAP:
             return CROP_MAP[word]
     return None
 
+_UNITS = r"(?:bags?|sacks?|magunia|gunia|kgs?|tonnes?|crates?)"
+
 TRADE_RE = re.compile(
-    r'\b(sell|buy|uza|nunua)\b'                      # action verb
-    r'.*?(\d+(?:\.\d+)?)\s*'                         # quantity
-    r'(bags?|sacks?|kg|kgs|tonnes?|crates?)?\s*'     # optional unit
-    r'(?:of\s+)?([a-z]+)',                            # crop word
+    r'\b(sell|buy|uza|nunua)\b'
+    rf'.*?(?:\b({_UNITS})\s+)?(\d+(?:\.\d+)?)\s*'
+    rf'(?:({_UNITS})\b)?\s*'
+    r'(?:(?:of|ya)\s+)?([a-z]+)?',
     re.IGNORECASE
 )
 
 def rule_based_parse(text: str) -> Optional[ParsedIntent]:
     t = text.strip().lower()
-    tokens = set(t.split())
+    tokens = set(re.findall(r"[a-z]+", t))
 
-    # 1. Greeting
-    if tokens & GREETINGS or t in GREETINGS:
-        return ParsedIntent(intent=Intent.GREETING, raw_text=text)
-
-    # 2. Trade order: sell/buy X bags of CROP
     match = TRADE_RE.search(t)
     if match:
-        verb, qty, unit, crop_word = match.groups()
-        intent = Intent.SELL_ORDER if verb.lower() in ("sell", "uza") else Intent.BUY_ORDER
+        verb, unit_before, qty, unit_after, crop_word = match.groups()
+        intent = Intent.SELL_ORDER if verb in ("sell", "uza") else Intent.BUY_ORDER
+        unit = unit_after or unit_before or "bags"
         return ParsedIntent(
             intent=intent,
-            symbol=CROP_MAP.get(crop_word),
+            symbol=CROP_MAP.get(crop_word) or _find_crop(t),
             quantity=float(qty),
-            unit=unit or "bags",
+            unit=UNIT_ALIASES.get(unit, unit),
             raw_text=text,
         )
 
-    # 3. Price query
     if tokens & PRICE_KEYWORDS:
-        return ParsedIntent(
-            intent=Intent.PRICE_QUERY,
-            symbol=_find_crop(t),
-            raw_text=text,
-        )
+        return ParsedIntent(intent=Intent.PRICE_QUERY, symbol=_find_crop(t), raw_text=text)
 
-    # 4. Bare crop name → treat as price query
     sym = _find_crop(t)
     if sym:
         return ParsedIntent(intent=Intent.PRICE_QUERY, symbol=sym, raw_text=text)
+
+    if tokens & GREETINGS:
+        return ParsedIntent(intent=Intent.GREETING, raw_text=text)
 
     return None  # hand off to LLM fallback
 
@@ -142,24 +144,26 @@ async def llm_fallback(text: str) -> ParsedIntent:
     from gemini_client import gemini
     
     prompt = FALLBACK_PROMPT_TEMPLATE.format(text=text)
-    raw = await gemini(prompt, max_tokens=80)
+    raw = await gemini(prompt, max_tokens=80, json_output=True)
     
     if not raw:
         return ParsedIntent(intent=Intent.UNKNOWN, raw_text=text)
     
     try:
-        # Strip markdown fences if Gemini wraps in ```json
         clean = raw.replace("```json", "").replace("```", "").strip()
         parsed = json.loads(clean)
+        intent = Intent(parsed.get("intent", "UNKNOWN"))
+        symbol, quantity, unit = parsed.get("symbol"), parsed.get("quantity"), parsed.get("unit")
         return ParsedIntent(
-            intent=Intent(parsed.get("intent", "UNKNOWN")),
-            symbol=parsed.get("symbol"),
-            quantity=parsed.get("quantity"),
-            unit=parsed.get("unit"),
+            intent=intent,
+            symbol=symbol if symbol in set(CROP_MAP.values()) else None,
+            quantity=float(quantity) if type(quantity) in (int, float) and quantity > 0 else None,
+            unit=unit if unit in TRADE_UNITS else None,
             raw_text=text,
             via_llm=True,
         )
-    except Exception:
+    except (ValueError, TypeError, AttributeError) as exc:
+        logging.getLogger(__name__).warning("unusable Gemini intent reply: %s", type(exc).__name__)
         return ParsedIntent(intent=Intent.UNKNOWN, raw_text=text)
 
 # ─── Main entry point ────────────────────────────────────────────────────────
@@ -210,19 +214,3 @@ def build_response(p: ParsedIntent) -> dict:
         base["sms"] = f"Sijui hiyo / I didn't understand.\n\n{MENU_TEXT}"
 
     return base
-
-# ─── FastAPI route (wire into your app) ──────────────────────────────────────
-
-# from fastapi import FastAPI
-# from pydantic import BaseModel
-# app = FastAPI()
-#
-# class WebhookBody(BaseModel):
-#     from_number: str
-#     body: str
-#
-# @app.post("/webhook")
-# async def webhook(payload: WebhookBody):
-#     parsed   = await parse_intent(payload.body)
-#     response = build_response(parsed)
-#     return response

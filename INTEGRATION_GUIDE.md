@@ -47,7 +47,7 @@ Response shape (values depend on the message):
 ### 2. Recommendations (`/recommendations`)
 - **Input:** the commodity, market, admin1, pricetype, `predicted_price`, `previous_price`, `lower_bound`, `upper_bound`, `confidence_pct` and `unreasonable`. The last four come from a `/predict` response. Check `SCHEMAS.md` for the exact list.
 - **Output:** `action` (`sell`, `hold` or `monitor`), `urgency`, `price_trend`, `trend_pct`, `model_confidence`, `reasons`, `rationale` and `farmer_message`.
-- **`farmer_message`:** written by Gemini, with emoji and some Swahili. If Gemini returns nothing, the API uses a fixed template of the form `📊 <crop> @ <market>: KES <price>/kg forecast. Trend: <pct>%. Recommendation: *<ACTION>*.`
+- **`farmer_message`:** written by Gemini with some Swahili. If Gemini returns nothing, the API uses a fixed template.
 - The `action` and `urgency` values come from fixed rules in code, not from Gemini.
 
 ### 3. Forecast (`/predict`)
@@ -110,7 +110,7 @@ Replace the placeholders with real values. The `commodity` in the example is one
 | [`price_api/predictor.py`](price_api/predictor.py) | Champion loading, forecast and bands |
 | [`price_api/feedback_store.py`](price_api/feedback_store.py) | Feedback storage and stats |
 | [`SCHEMAS.md`](SCHEMAS.md) | Request and response shapes |
-| [`price_api/test_gemini_recommendations.py`](price_api/test_gemini_recommendations.py) | Manual script for `/webhook` and `/recommendations` (needs a running server) |
+| [`price_api/test_http_unit.py`](price_api/test_http_unit.py) | In-process endpoint tests |
 
 ---
 
@@ -166,14 +166,14 @@ These symbols are for `/webhook` only. The forecasting endpoints (`/predict`, `/
 
 ## Testing
 
-The manual script needs a running server and `GEMINI_API_KEY`:
+The endpoint tests run in process and need neither a server nor `GEMINI_API_KEY`:
 
 ```bash
 cd price_api
-python test_gemini_recommendations.py
+python -m unittest test_http_unit -v
 ```
 
-It checks `/recommendations` (including the Gemini message) and `/webhook`. No results are recorded in this guide. See [`TEST_VALIDATION_REPORT.md`](TEST_VALIDATION_REPORT.md) for the automated suites, which do not start the server.
+See [`TEST_VALIDATION_REPORT.md`](TEST_VALIDATION_REPORT.md) for the other suites.
 
 ---
 
