@@ -1,6 +1,6 @@
 from fastapi import HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from gemini_client import gemini
 
@@ -21,8 +21,8 @@ class RecommendationRequest(BaseModel):
 class RecommendationResponse(BaseModel):
     commodity:       str
     market:          str
-    action:          str          # sell | hold | monitor
-    urgency:         str          # immediate | soon | later | none
+    action:          Literal["sell", "hold", "monitor"]
+    urgency:         Literal["immediate", "soon", "later", "none"]
     price_trend:     str          # rising | falling | stable
     trend_pct:       float
     model_confidence: str         # high | medium | low

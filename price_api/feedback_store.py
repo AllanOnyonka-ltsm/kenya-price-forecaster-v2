@@ -11,12 +11,15 @@ a threadpool and for several gunicorn workers sharing one file; WAL + busy
 timeout handle concurrent writers).
 """
 
+import logging
 import os
 import sqlite3
 import uuid
 from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "feedback.db")
 
@@ -49,8 +52,8 @@ def _connect(db_path: Optional[str] = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.DatabaseError:
-        pass
+    except sqlite3.DatabaseError as exc:
+        logger.warning("could not enable WAL journal mode: %s", exc)
     conn.executescript(_SCHEMA)
     return conn
 

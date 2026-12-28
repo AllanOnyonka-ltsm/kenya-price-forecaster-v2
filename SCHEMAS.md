@@ -362,6 +362,7 @@ Real output for the request above (WFP coordinates in `app.py`, prices from `art
     "confidence_pct": 90,
     "lower_bound": 105,
     "upper_bound": 125,
+    "unit": "KG",
     "note": "Prediction within normal range."
   },
   "format_type": "whatsapp"
@@ -370,7 +371,7 @@ Real output for the request above (WFP coordinates in `app.py`, prices from `art
 
 | Field | Type | Values | Notes |
 |-------|------|--------|-------|
-| `prediction_data` | object | | Keys used: `commodity`, `market`, `prediction_per_kg`, `date`, `previous_month_price`, `confidence_pct`, `note`, `lower_bound`, `upper_bound` (bulletin only). Missing keys get defaults |
+| `prediction_data` | object | | Keys used: `commodity`, `market`, `prediction_per_kg`, `date`, `previous_month_price`, `confidence_pct`, `unit`, `note`, `lower_bound`, `upper_bound` (bulletin only). `commodity`, `market`, `date` and `prediction_per_kg` are required (422 without them); lines for other missing keys are omitted |
 | `format_type` | enum | `sms`, `whatsapp`, `bulletin` | Output channel. Other values return 400 |
 | `language` | string | | Optional. Accepted, not used |
 
@@ -379,8 +380,8 @@ Real output for the request above (WFP coordinates in `app.py`, prices from `art
 ```json
 {
   "format_type": "sms",
-  "formatted_message": "cabbage @ Wakulima (Nairobi): KES 115.5/kg on 2025-12-05. Prev: KES 100.0/kg",
-  "character_count": 76,
+  "formatted_message": "cabbage @ Wakulima (Nairobi): KES 115.5 per KG on 2025-12-05. Prev: KES 100.0 per KG",
+  "character_count": 84,
   "estimated_cost": 0.5
 }
 ```
@@ -392,8 +393,8 @@ For the request above (`format_type` `whatsapp`):
 ```json
 {
   "format_type": "whatsapp",
-  "formatted_message": "📊 *Market Price Forecast*\n\n🌾 Commodity: cabbage\n📍 Market: Wakulima (Nairobi)\n📅 Date: 2025-12-05\n\n💰 Predicted Price: *KES 115.5/kg*\n📉 Previous Price: KES 100.0/kg\n📊 Confidence: 90%\n\nPrediction within normal range.\n\n_Powered by CropEx_",
-  "character_count": 233,
+  "formatted_message": "*Market Price Forecast*\n\nCommodity: cabbage\nMarket: Wakulima (Nairobi)\nDate: 2025-12-05\n\nPredicted Price: *KES 115.5 per KG*\nPrevious Price: KES 100.0 per KG\nConfidence: 90.0%\n\nPrediction within normal range.\n\n_Powered by CropEx_",
+  "character_count": 229,
   "estimated_cost": 0.0
 }
 ```

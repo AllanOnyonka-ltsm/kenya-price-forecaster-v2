@@ -195,6 +195,7 @@ Formats a prediction for SMS, WhatsApp or a printed bulletin. It does not send a
     "confidence_pct": 90,
     "lower_bound": 105,
     "upper_bound": 125,
+    "unit": "KG",
     "note": "Prediction within normal range."
   },
   "format_type": "sms"
@@ -205,15 +206,15 @@ Formats a prediction for SMS, WhatsApp or a printed bulletin. It does not send a
 
 **Format Types:**
 - `sms`: one line. The API does not truncate or check a 160-character limit. `estimated_cost` is `0.5`, a fixed value in code.
-- `whatsapp`: multi-line message with emojis. `estimated_cost` is `0.0`.
+- `whatsapp`: multi-line message. `estimated_cost` is `0.0`.
 - `bulletin`: plain-text bulletin. `estimated_cost` is `null`.
 
 **Response (SMS):**
 ```json
 {
   "format_type": "sms",
-  "formatted_message": "cabbage @ Wakulima (Nairobi): KES 115.5/kg on 2025-12-05. Prev: KES 100.0/kg",
-  "character_count": 76,
+  "formatted_message": "cabbage @ Wakulima (Nairobi): KES 115.5 per KG on 2025-12-05. Prev: KES 100.0 per KG",
+  "character_count": 84,
   "estimated_cost": 0.5
 }
 ```
