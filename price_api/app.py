@@ -228,7 +228,7 @@ class PredictResponse(BaseModel):
     fallback_reason:      Optional[str] = None   # None, or why the champion model was not used
     # Added (optional, additive): which error band was used, e.g. "Tomatoes/Wholesale", "Tomatoes", "_ALL"
     band_source:          Optional[str] = None
-    # Added (optional, additive). prediction_per_kg keeps its legacy name but is in `unit`, the WFP
+    # prediction_per_kg keeps its legacy name but is in `unit`, the WFP
     # unit of the series (e.g. "64 KG" for wholesale tomatoes). price_per_kg is the per-kg value
     # when the unit has a fixed weight, else None. plausible_* is the range used for `unreasonable`.
     price_per_kg:         Optional[float] = None

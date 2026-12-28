@@ -1,8 +1,4 @@
-"""Unit tests for the /predict unit and plausibility fix.
-
-Before the fix, /predict always labelled prices "kg" and flagged any price above CROP_THRESHOLDS,
-whose values were really WFP pack sizes in kg (64 for a tomato crate). So a 7619 KES crate of
-wholesale tomatoes and an 80 KES/kg retail potato price were both flagged "unreasonable".
+"""Unit tests for /predict price units and plausibility ranges.
 
 Uses an in-memory price store, never artifacts/latest_prices.json.
 Run from price_api/: python -m unittest test_price_plausibility_unit -v
