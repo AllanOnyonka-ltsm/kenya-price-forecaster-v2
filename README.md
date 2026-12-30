@@ -84,4 +84,4 @@ Parts were AI assisted.
 
 ## License
 
-No license file yet. All rights reserved until one is added.
+Licensed under the Apache License, Version 2.0 (see [LICENSE](LICENSE)).
